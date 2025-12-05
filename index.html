@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>D3 Easing Resumability Explorer</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          Oxygen, Ubuntu, sans-serif;
+        background: #fafafa;
+        color: #2c3e50;
+        padding: 1rem;
+      }
+
+      header {
+        max-width: 100%;
+        margin: 0 auto 1rem;
+        text-align: center;
+      }
+
+      h1 {
+        font-size: 1.5rem;
+        font-weight: 600;
+        margin-bottom: 0.25rem;
+        color: #1a1a1a;
+      }
+
+      .description {
+        color: #666;
+        font-size: 0.85rem;
+        line-height: 1.4;
+      }
+
+      .container {
+        max-width: 100%;
+        margin: 0 auto;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 0.5rem;
+      }
+
+      .easing-card {
+        background: white;
+        border: 1px solid #e5e7eb;
+        border-radius: 4px;
+        padding: 0.5rem;
+        overflow: visible;
+        position: relative;
+      }
+
+      .easing-title {
+        font-size: 0.75rem;
+        font-weight: 500;
+        margin-bottom: 0.25rem;
+        color: #2c3e50;
+        text-align: center;
+      }
+
+      .canvas-wrapper {
+        position: relative;
+        width: 100%;
+        height: 100px;
+        overflow: visible;
+      }
+
+      canvas {
+        position: absolute;
+        top: -30px;
+        left: 0;
+        width: 100%;
+        height: 160px;
+        cursor: crosshair;
+        border-radius: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>d3-ease Resumability</h1>
+      <p class="description">
+        Drag horizontally to see how "resumable" easing functions are.<br />
+        (When we pause an easing midway and then resume with the remaining time,
+        how well do we match the original curve?)
+      </p>
+    </header>
+
+    <div class="container">
+      <div class="grid" id="easings-grid"></div>
+    </div>
+
+    <script>
+      const easingFunctions = [
+        "easeLinear",
+        "easeQuadIn",
+        "easeQuadOut",
+        "easeQuadInOut",
+        "easeCubicIn",
+        "easeCubicOut",
+        "easeCubicInOut",
+        "easePolyIn",
+        "easePolyOut",
+        "easePolyInOut",
+        "easeSinIn",
+        "easeSinOut",
+        "easeSinInOut",
+        "easeExpIn",
+        "easeExpOut",
+        "easeExpInOut",
+        "easeCircleIn",
+        "easeCircleOut",
+        "easeCircleInOut",
+        "easeElasticIn",
+        "easeElasticOut",
+        "easeElasticInOut",
+        "easeBackIn",
+        "easeBackOut",
+        "easeBackInOut",
+        "easeBounceIn",
+        "easeBounceOut",
+        "easeBounceInOut",
+      ];
+
+      const grid = document.getElementById("easings-grid");
+
+      // Shared state
+      let resumeT = null;
+      const drawFunctions = [];
+      let isDragging = false;
+
+      easingFunctions.forEach((name) => {
+        const fn = d3[name];
+        const card = document.createElement("div");
+        card.className = "easing-card";
+
+        const title = document.createElement("div");
+        title.className = "easing-title";
+        title.textContent = name;
+
+        const canvasWrapper = document.createElement("div");
+        canvasWrapper.className = "canvas-wrapper";
+
+        const canvas = document.createElement("canvas");
+        canvas.width = 800;
+        canvas.height = 600;
+
+        canvasWrapper.appendChild(canvas);
+        card.appendChild(title);
+        card.appendChild(canvasWrapper);
+        grid.appendChild(card);
+
+        function draw() {
+          const ctx = canvas.getContext("2d");
+          const w = canvas.width;
+          const h = canvas.height;
+          const padding = 0;
+
+          // D3 scales for coordinate mapping
+          const xScale = d3
+            .scaleLinear()
+            .domain([0, 1])
+            .range([padding, w - padding]);
+
+          const yScale = d3
+            .scaleLinear()
+            .domain([-0.6, 1.6])
+            .range([h - padding, padding]);
+
+          // Clear
+          ctx.clearRect(0, 0, w, h);
+
+          // Background only for [0,1] range
+          ctx.fillStyle = "#fafafa";
+          ctx.fillRect(
+            xScale(0),
+            yScale(1),
+            xScale(1) - xScale(0),
+            yScale(0) - yScale(1)
+          );
+
+          // Axes for [0,1] range
+          ctx.strokeStyle = "#e0e0e0";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(xScale(0), yScale(1));
+          ctx.lineTo(xScale(0), yScale(0));
+          ctx.lineTo(xScale(1), yScale(0));
+          ctx.stroke();
+
+          // Grid lines within [0,1]
+          ctx.strokeStyle = "#f0f0f0";
+          ctx.lineWidth = 2;
+          for (let i = 1; i <= 4; i++) {
+            const y = yScale(i / 4);
+            ctx.beginPath();
+            ctx.moveTo(xScale(0), y);
+            ctx.lineTo(xScale(1), y);
+            ctx.stroke();
+          }
+
+          // Original curve
+          ctx.strokeStyle = "#3b82f6";
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+
+          for (let i = 0; i <= 100; i++) {
+            const t = i / 100;
+            const value = fn(t);
+            const x = xScale(t);
+            const y = yScale(value);
+
+            if (i === 0) {
+              ctx.moveTo(x, y);
+            } else {
+              ctx.lineTo(x, y);
+            }
+          }
+          ctx.stroke();
+
+          // Resumed curve if we have a resume point
+          if (resumeT !== null) {
+            const t0 = resumeT;
+            const value0 = fn(t0);
+
+            // Draw vertical line at resume point
+            ctx.strokeStyle = "#cbd5e1";
+            ctx.lineWidth = 4;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(xScale(t0), yScale(1));
+            ctx.lineTo(xScale(t0), yScale(0));
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Draw resumed curve
+            ctx.strokeStyle = "#f59e0b";
+            ctx.lineWidth = 6;
+            ctx.beginPath();
+
+            for (let i = 0; i <= 100; i++) {
+              const t = t0 + (i / 100) * (1 - t0);
+              const dt = (t - t0) / (1 - t0);
+
+              const easedDt = fn(dt);
+              const value = value0 + (1 - value0) * easedDt;
+
+              const x = xScale(t);
+              const y = yScale(value);
+
+              if (i === 0) {
+                ctx.moveTo(x, y);
+              } else {
+                ctx.lineTo(x, y);
+              }
+            }
+            ctx.stroke();
+
+            // Draw resume point
+            ctx.fillStyle = "#f59e0b";
+            ctx.beginPath();
+            ctx.arc(xScale(t0), yScale(value0), 12, 0, 2 * Math.PI);
+            ctx.fill();
+
+            ctx.strokeStyle = "white";
+            ctx.lineWidth = 4;
+            ctx.stroke();
+          }
+        }
+
+        drawFunctions.push(draw);
+        draw();
+
+        // Mouse interaction
+        canvas.addEventListener("mousedown", (e) => {
+          isDragging = true;
+          updateResumePoint(e);
+        });
+
+        canvas.addEventListener("mousemove", (e) => {
+          if (isDragging) {
+            updateResumePoint(e);
+          }
+        });
+
+        function updateResumePoint(e) {
+          const rect = canvas.getBoundingClientRect();
+          const x = e.clientX - rect.left;
+          const scaleX = canvas.width / rect.width;
+          const canvasX = x * scaleX;
+
+          const padding = 40;
+          const plotWidth = canvas.width - 2 * padding;
+
+          const t = (canvasX - padding) / plotWidth;
+          resumeT = Math.max(0, Math.min(0.95, t));
+
+          // Redraw all canvases
+          drawFunctions.forEach((drawFn) => drawFn());
+        }
+      });
+
+      // Global mouse event handlers
+      document.addEventListener("mouseup", () => {
+        isDragging = false;
+      });
+    </script>
+  </body>
+</html>
